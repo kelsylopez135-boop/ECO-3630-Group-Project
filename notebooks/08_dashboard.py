@@ -1,4 +1,3 @@
-from pathlib import Path
 import pandas as pd
 import plotly.express as px
 import streamlit as st
@@ -6,53 +5,40 @@ import streamlit as st
 st.set_page_config(page_title="Market Stress Dashboard", layout="wide")
 st.title("Commodities, Currencies & Market Stress")
 
-ROOT = Path(__file__).resolve().parent.parent
-DATA = ROOT / "data"
+cum_ret = pd.read_csv("data/clean/market_cumulative_returns.csv", parse_dates=["Date"])
+drawdowns = pd.read_csv("data/clean/market_drawdowns.csv", parse_dates=["Date"])
+vol = pd.read_csv("data/clean/market_volatility.csv", parse_dates=["Date"])
+roll_corr = pd.read_csv("data/clean/rolling_correlations_60d.csv", parse_dates=["Date"])
+stress_df = pd.read_csv("data/results/stress_days.csv", parse_dates=["Date"])
+corr_df = pd.read_csv("data/results/correlation_compare.csv")
+reg_df = pd.read_csv("data/results/interaction_regressions.csv")
+sp_reg_df = pd.read_csv("data/results/sp500_interaction_regressions.csv")
 
-# Load data
-cum_ret = pd.read_csv(DATA / "clean" / "market_cumulative_returns.csv", parse_dates=["Date"])
-returns = pd.read_csv(DATA / "clean" / "market_returns.csv", parse_dates=["Date"])
-vol = pd.read_csv(DATA / "clean" / "market_volatility.csv", parse_dates=["Date"])
-roll_corr = pd.read_csv(DATA / "clean" / "rolling_correlations_60d.csv", parse_dates=["Date"])
-stress_df = pd.read_csv(DATA / "results" / "stress_days.csv", parse_dates=["Date"])
-reg_df = pd.read_csv(DATA / "results" / "interaction_regressions.csv")
-
-# Sidebar filters
 com = st.sidebar.selectbox("Commodity", ["gold", "wti", "copper"], format_func=str.upper)
 cur = st.sidebar.selectbox("Currency", ["aud", "zar", "jpy"], format_func=str.upper)
-mode = st.sidebar.radio("Stress Indicator", ["OFR FSI (Top 5%)", "S&P 500 (Bottom 5%)"])
 
-# Pick active stress column and compute calm vs. stress correlation
-stress_col = "extreme_stress" if mode.startswith("OFR FSI") else "sp500_stress"
-df = returns.merge(
-    stress_df[["Date", "ofr_fsi", "extreme_stress", "sp500_stress"]],on="Date",how="left",).dropna(subset=[stress_col])
-calm = df[df[stress_col] == 0]
-stress = df[df[stress_col] == 1]
+c_row = corr_df.query("commodity == @com and currency == @cur").iloc[0]
+r_row = reg_df.query("commodity == @com and currency == @cur").iloc[0]
+s_row = sp_reg_df.query("commodity == @com and currency == @cur").iloc[0]
 
-calm_corr = calm[com].corr(calm[cur])
-stress_corr = stress[com].corr(stress[cur])
-pair_reg = reg_df[(reg_df["commodity"] == com) & (reg_df["currency"] == cur)].iloc[0]
+m1, m2, m3, m4 = st.columns(4)
+m1.metric("Calm Correlation", f"{c_row['calm_corr']:.2f}")
+m2.metric("Stress Correlation (FSI)", f"{c_row['stress_corr']:.2f}", f"{c_row['corr_change']:+.2f}")
+m3.metric("OFR FSI Interaction δ", f"{r_row['delta_interaction']:.4f} (p={r_row['p_value_delta']:.3f})")
+m4.metric("S&P 500 Stress δ", f"{s_row['delta_interaction']:.4f} (p={s_row['p_value_delta']:.3f})")
 
-# Top KPIs
-m1, m2, m3 = st.columns(3)
-m1.metric("Calm Corr", f"{calm_corr:.2f}")
-m2.metric("Stress Corr", f"{stress_corr:.2f}", f"{stress_corr - calm_corr:+.2f}")
-m3.metric("Interaction δ (HAC p)", f"{pair_reg['delta_interaction']:.4f} (p={pair_reg['p_value_delta']:.3f})")
-
-# Charts
-st.subheader("Cumulative Returns")
-st.plotly_chart(px.line(cum_ret, x="Date", y=[com, cur, "sp500", "dxy"]), use_container_width=True)
-
-st.subheader(f"60-Day Rolling Correlation: {com.upper()} & {cur.upper()}")
-st.plotly_chart(px.line(roll_corr, x="Date", y=f"{com}_{cur}_corr_60d"), use_container_width=True)
-
-st.subheader(f"30-Day Volatility ({cur.upper()}) & Active Stress")
 c1, c2 = st.columns(2)
-with c1:
-    st.plotly_chart(px.line(vol, x="Date", y=f"{cur}_vol_30d", title=f"{cur.upper()} 30-Day Volatility"), use_container_width=True)
-with c2:
-    y_col = "ofr_fsi" if stress_col == "extreme_stress" else "sp500"
-    st.plotly_chart(px.line(df, x="Date", y=y_col, title=mode), use_container_width=True)
+c1.plotly_chart(px.line(cum_ret, x="Date", y=[com, cur, "sp500", "dxy"], title="Cumulative Returns"), use_container_width=True)
+c2.plotly_chart(px.line(drawdowns, x="Date", y=[com, cur, "sp500", "dxy"], title="Drawdowns From Peak"), use_container_width=True)
 
-st.subheader("Interaction Regression Table")
-st.dataframe(reg_df.round(4), use_container_width=True)
+c3, c4 = st.columns(2)
+c3.plotly_chart(px.line(roll_corr, x="Date", y=f"{com}_{cur}_corr_60d", title="60-Day Rolling Correlation"), use_container_width=True)
+c4.plotly_chart(px.line(stress_df, x="Date", y="ofr_fsi", title="OFR Financial Stress Index"), use_container_width=True)
+
+t1, t2 = st.columns(2)
+with t1:
+    st.subheader("Systemic Stress (OFR FSI + DXY Control)")
+    st.dataframe(reg_df.round(4), use_container_width=True)
+with t2:
+    st.subheader("Equity Stress (S&P 500 + DXY Control)")
+    st.dataframe(sp_reg_df.round(4), use_container_width=True)

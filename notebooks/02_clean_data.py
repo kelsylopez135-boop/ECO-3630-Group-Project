@@ -27,7 +27,7 @@ clean_names = {
     "ZAR_raw.csv": ("ZAR_clean.csv", "zar_usd"),
     "JPY_raw.csv": ("JPY_clean.csv", "jpy_usd"),
     "DXY_raw.csv": ("DXY_clean.csv", "dxy_price"),
-    "S&P500_raw.csv": ("SP500_clean.csv", "sp500_price"),}
+    "S&P500_raw.csv": ("S&P500_clean.csv", "sp500_price"),}
 
 # AUDUSD=X is already USD per AUD.
 # USDZAR=X and USDJPY=X are foreign currency per USD, so invert them to USD per unit of FX.

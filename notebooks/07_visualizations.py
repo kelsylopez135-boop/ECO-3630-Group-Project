@@ -3,6 +3,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
+CLEAN_DIR = "data/clean"
 RESULTS_DIR = "data/results"
 CHARTS_DIR = os.path.join(RESULTS_DIR, "charts")
 os.makedirs(CHARTS_DIR, exist_ok=True)
@@ -83,17 +84,18 @@ ax.legend()
 plt.savefig(os.path.join(CHARTS_DIR, "returns_calm_vs_stress.png"), dpi=200, bbox_inches="tight")
 plt.close()
 
-# 4. Interaction term (delta) across all 9 commodity-currency pairs
-reg_df["pair"] = reg_df["commodity"].str.upper() + " -> " + reg_df["currency"].str.upper()
-reg_df = reg_df.sort_values("delta_interaction")
+# 4. Interaction term (delta) with 95% CI across all 9 pairs (DXY-controlled)
+reg_plot = reg_df.copy()
+reg_plot["pair"] = reg_plot["commodity"].str.upper() + " -> " + reg_plot["currency"].str.upper()
+reg_plot = reg_plot.sort_values("delta_interaction")
 
-y_pos = np.arange(len(reg_df))
-xerr_low = np.maximum(0, reg_df["delta_interaction"] - reg_df["ci_low"])
-xerr_high = np.maximum(0, reg_df["ci_high"] - reg_df["delta_interaction"])
+y_pos = np.arange(len(reg_plot))
+xerr_low = np.maximum(0, reg_plot["delta_interaction"] - reg_plot["ci_low"])
+xerr_high = np.maximum(0, reg_plot["ci_high"] - reg_plot["delta_interaction"])
 
 fig, ax = plt.subplots(figsize=(8.5, 5))
 ax.errorbar(
-    reg_df["delta_interaction"],
+    reg_plot["delta_interaction"],
     y_pos,
     xerr=[xerr_low, xerr_high],
     fmt="o",
@@ -101,10 +103,73 @@ ax.errorbar(
 )
 ax.axvline(0, color="black", linestyle="--", linewidth=0.9)
 ax.set_yticks(y_pos)
-ax.set_yticklabels(reg_df["pair"])
-ax.set_xlabel("Interaction Coefficient (delta: Commodity x OFR FSI)")
+ax.set_yticklabels(reg_plot["pair"])
+ax.set_xlabel("Interaction Coefficient (delta: Commodity x OFR FSI, DXY-Controlled)")
 ax.set_title("How Commodity Sensitivity Shifts With Systemic Stress", fontsize=12, fontweight="bold")
 plt.savefig(os.path.join(CHARTS_DIR, "interaction_delta_coefficients.png"), dpi=200, bbox_inches="tight")
 plt.close()
+
+# 5. Systemic Stress (OFR FSI) vs. Equity Stress (S&P 500) interaction comparison
+sp_reg_path = os.path.join(RESULTS_DIR, "sp500_interaction_regressions.csv")
+if os.path.exists(sp_reg_path):
+    sp_reg_df = pd.read_csv(sp_reg_path)
+    comp = reg_df[["commodity", "currency", "delta_interaction"]].merge(
+        sp_reg_df[["commodity", "currency", "delta_interaction"]],
+        on=["commodity", "currency"],
+        suffixes=("_fsi", "_sp500"),
+    )
+    comp["pair"] = comp["commodity"].str.upper() + " -> " + comp["currency"].str.upper()
+
+    x = np.arange(len(comp))
+    width = 0.35
+
+    fig, ax = plt.subplots(figsize=(9.5, 4.5))
+    ax.bar(x - width / 2, comp["delta_interaction_fsi"], width, label="Systemic Stress (OFR FSI)")
+    ax.bar(x + width / 2, comp["delta_interaction_sp500"], width, label="Equity Stress (S&P 500 Bottom 5%)")
+    ax.axhline(0, color="black", linewidth=0.8)
+    ax.set_xticks(x)
+    ax.set_xticklabels(comp["pair"], rotation=30, ha="right")
+    ax.set_ylabel("Interaction Coefficient (delta, DXY-Controlled)")
+    ax.set_title("Systemic Stress (OFR FSI) vs. Equity Stress (S&P 500)", fontsize=12, fontweight="bold")
+    ax.legend()
+    plt.savefig(os.path.join(CHARTS_DIR, "fsi_vs_sp500_interactions.png"), dpi=200, bbox_inches="tight")
+    plt.close()
+
+# 6. Crisis Timeline: Drawdowns & 60-Day Rolling Correlations (GFC & COVID-19 shaded)
+dd_path = os.path.join(CLEAN_DIR, "market_drawdowns.csv")
+rc_path = os.path.join(CLEAN_DIR, "rolling_correlations_60d.csv")
+if os.path.exists(dd_path) and os.path.exists(rc_path):
+    dd = pd.read_csv(dd_path, parse_dates=["Date"])
+    rc = pd.read_csv(rc_path, parse_dates=["Date"])
+
+    fig, (ax1, ax2) = plt.subplots(2, 1, figsize=(11, 6.5), sharex=True)
+
+    # Top panel: Drawdowns from peak
+    for col, label in [("aud", "AUD (Exporter)"), ("jpy", "JPY (Importer)"), ("zar", "ZAR (Mixed)"), ("sp500", "S&P 500")]:
+        if col in dd.columns:
+            ax1.plot(dd["Date"], dd[col] * 100, label=label, linewidth=1.1)
+    ax1.set_ylabel("Drawdown From Peak (%)")
+    ax1.set_title("Market Drawdowns & 60-Day Rolling Correlations Across Crisis Regimes", fontsize=12, fontweight="bold")
+    ax1.legend(loc="lower left", ncol=4, fontsize=9)
+
+    # Bottom panel: 60-day rolling correlations for flagship pairs
+    for col, label in [
+        ("copper_aud_corr_60d", "Copper - AUD (Exporter)"),
+        ("wti_jpy_corr_60d", "WTI - JPY (Importer)"),
+        ("gold_zar_corr_60d", "Gold - ZAR (Mixed)"),
+    ]:
+        if col in rc.columns:
+            ax2.plot(rc["Date"], rc[col], label=label, linewidth=1.1)
+    ax2.axhline(0, color="black", linestyle="--", linewidth=0.8)
+    ax2.set_ylabel("60-Day Rolling Correlation")
+    ax2.legend(loc="lower left", ncol=3, fontsize=9)
+
+    # Shade 2008-2009 GFC and 2020 COVID-19 crisis windows
+    for ax in (ax1, ax2):
+        ax.axvspan(pd.Timestamp("2008-09-01"), pd.Timestamp("2009-06-30"), color="gray", alpha=0.2)
+        ax.axvspan(pd.Timestamp("2020-02-15"), pd.Timestamp("2020-05-31"), color="gray", alpha=0.2)
+
+    plt.savefig(os.path.join(CHARTS_DIR, "crisis_timeline_drawdowns_correlations.png"), dpi=200, bbox_inches="tight")
+    plt.close()
 
 print("Saved charts to:", CHARTS_DIR)

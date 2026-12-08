@@ -15,7 +15,7 @@ merge_data = [
     ("zar", "ZAR_clean.csv", {"zar_usd": "zar"}),
     ("jpy", "JPY_clean.csv", {"jpy_usd": "jpy"}),
     ("dxy", "DXY_clean.csv", {"dxy_price": "dxy"}),
-    ("s&p500", "SP500_clean.csv", {"sp500_price": "sp500"}),
+    ("sp500", "S&P500_clean.csv", {"sp500_price": "sp500"}),
     ("fsi", "FSI_clean.csv", None),
 ]
 
