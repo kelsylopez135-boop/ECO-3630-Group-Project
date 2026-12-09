@@ -3,61 +3,67 @@ import numpy as np
 import pandas as pd
 import statsmodels.formula.api as smf
 
-OUT = "data/results"
-os.makedirs(OUT, exist_ok=True)
-
+os.makedirs("data/results", exist_ok=True)
 COMS = ["gold", "wti", "copper"]
 CURS = ["aud", "zar", "jpy"]
 
-# 1. Load master dataset & compute daily log returns + 30d volatility in one place
+# 1. Load data and turn prices into daily log returns
 df = pd.read_csv("data/clean/master_market_data.csv", parse_dates=["Date"]).sort_values("Date")
-for col in COMS + CURS + ["dxy", "sp500"]:
-    df[col] = np.log(df[col] / df[col].shift(1))
-for cur in CURS:
-    df[f"{cur}_vol_30d"] = df[cur].rolling(30, min_periods=25).std()
+prices = COMS + CURS + ["dxy", "sp500"]
+df[prices] = df[prices].where(df[prices] > 0)
+df[prices] = np.log(df[prices] / df[prices].shift(1))
 
-# 2. Define both stress flags (OFR FSI top 5% & S&P 500 bottom 5%)
-df["extreme_stress"] = (df["ofr_fsi"] > df["ofr_fsi"].quantile(0.95)).astype(int)
-df["sp500_stress"] = (df["sp500"] <= df["sp500"].quantile(0.05)).astype(int)
-calm, stress = df[df["extreme_stress"] == 0], df[df["extreme_stress"] == 1]
+vol = df[CURS].rolling(30, min_periods=25).std().add_suffix("_vol")
+df = df.join(vol)
 
-# 3. Save summary comparisons
-pd.DataFrame([
-    {"asset": a, "calm_mean": calm[a].mean(), "stress_mean": stress[a].mean(),
-     "mean_diff": stress[a].mean() - calm[a].mean(), "calm_std": calm[a].std(), "stress_std": stress[a].std()}
-    for a in COMS + CURS
-]).to_csv(f"{OUT}/returns_compare.csv", index=False)
+# 2. Mark stress days: 1 = stress, 0 = calm, NaN = no data
+fsi, sp = df["ofr_fsi"], df["sp500"]
+df["extreme_stress"] = (fsi > fsi.quantile(0.95)).astype(int).where(fsi.notna())
+df["sp500_stress"] = (sp <= sp.quantile(0.05)).astype(int).where(sp.notna())
 
-pd.DataFrame([
-    {"currency": c, "calm_vol_30d": calm[f"{c}_vol_30d"].mean(), "stress_vol_30d": stress[f"{c}_vol_30d"].mean(),
-     "vol_diff": stress[f"{c}_vol_30d"].mean() - calm[f"{c}_vol_30d"].mean()}
-    for c in CURS
-]).to_csv(f"{OUT}/volatility_compare.csv", index=False)
+# Save stress_days.csv for 07_visualizations.py and 08_dashboard.py
+df[["Date", "ofr_fsi", "extreme_stress", "sp500_stress"]].dropna(subset=["ofr_fsi"]).to_csv(
+    "data/results/stress_days.csv", index=False
+)
 
-pd.DataFrame([
-    {"commodity": com, "currency": cur, "calm_corr": calm[com].corr(calm[cur]),
-     "stress_corr": stress[com].corr(stress[cur]), "corr_change": stress[com].corr(stress[cur]) - calm[com].corr(calm[cur])}
-    for com in COMS for cur in CURS
-]).to_csv(f"{OUT}/correlation_compare.csv", index=False)
+# 3. Compare calm vs stress, for both definitions
+for flag, prefix in [("extreme_stress", ""), ("sp500_stress", "sp500_")]:
+    path = f"data/results/{prefix}"
+    calm, stress = df[df[flag] == 0], df[df[flag] == 1]
 
-# 4. Run interaction regressions (with DXY control) for both OFR FSI and S&P 500
-def fit_stress(stress_col):
-    rows = []
+    # Returns
+    pd.DataFrame({
+        "calm_mean": calm[COMS + CURS].mean(), "stress_mean": stress[COMS + CURS].mean(),
+        "calm_std": calm[COMS + CURS].std(), "stress_std": stress[COMS + CURS].std(),
+    }).to_csv(path + "returns_compare.csv")
+
+    # Volatility
+    pd.DataFrame({
+        "calm_vol_30d": calm[vol.columns].mean(), "stress_vol_30d": stress[vol.columns].mean(),
+    }).to_csv(path + "volatility_compare.csv")
+
+    # Correlations
+    pd.DataFrame({
+        "calm_corr": calm[COMS + CURS].corr().loc[COMS, CURS].stack(),
+        "stress_corr": stress[COMS + CURS].corr().loc[COMS, CURS].stack(),
+    }).to_csv(path + "correlation_compare.csv")
+
+    # Regressions (DXY as control)
+    results = []
     for com in COMS:
         for cur in CURS:
-            m = smf.ols(f"{cur} ~ {com} * {stress_col} + dxy", data=df).fit(cov_type="HAC", cov_kwds={"maxlags": 5})
-            term = f"{com}:{stress_col}"
+            m = smf.ols(f"{cur} ~ {com} * {flag} + dxy", data=df).fit(cov_type="HAC", cov_kwds={"maxlags": 5})
+            term = f"{com}:{flag}"
             ci_low, ci_high = m.conf_int().loc[term]
-            rows.append({
-                "commodity": com, "currency": cur, "n_obs": int(m.nobs),
-                "beta_commodity": m.params[com], "delta_interaction": m.params[term],
-                "p_value_delta": m.pvalues[term], "ci_low": ci_low, "ci_high": ci_high,
-                "beta_dxy": m.params["dxy"], "r_squared": m.rsquared,
+            results.append({
+                "commodity": com,
+                "currency": cur,
+                "beta_commodity": m.params[com],
+                "delta_interaction": m.params[term],
+                "p_value_delta": m.pvalues[term],
+                "ci_low": ci_low,
+                "ci_high": ci_high,
             })
-    return pd.DataFrame(rows)
+    pd.DataFrame(results).to_csv(path + "interaction_regressions.csv", index=False)
 
-fit_stress("ofr_fsi").to_csv(f"{OUT}/interaction_regressions.csv", index=False)
-fit_stress("sp500_stress").to_csv(f"{OUT}/sp500_interaction_regressions.csv", index=False)
-df[["Date", "ofr_fsi", "extreme_stress", "sp500_stress"]].dropna(subset=["ofr_fsi"]).to_csv(f"{OUT}/stress_days.csv", index=False)
-
-print("Done! Saved all results to", OUT)
+print("Done!")
