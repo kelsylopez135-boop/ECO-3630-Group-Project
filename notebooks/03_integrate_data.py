@@ -39,7 +39,7 @@ for name, filename, old_col,new_col in merge_data:
 # We drop the index to create a new one since by merging and sorting the original index gets mixed up 
 master_df = master_df.sort_values(DATE_COL).reset_index(drop=True)
 
-# Summary diagnostics
+# Summary
 print("Columns:", master_df.columns)
 print("Shape:", master_df.shape)
 print("Duplicate dates:", master_df[DATE_COL].duplicated().sum())
