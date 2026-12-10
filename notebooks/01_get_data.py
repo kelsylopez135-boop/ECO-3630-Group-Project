@@ -1,10 +1,10 @@
-import os
+from pathlib import Path
 import numpy as np
 import pandas as pd
 import yfinance as yf
 
-os.makedirs(os.path.join("data", "raw"), exist_ok=True)
-
+RAW_DIR = Path("data/raw")
+RAW_DIR.mkdir(parents=True, exist_ok=True)
 Tickers = {
     "WTI": "CL=F",       # Crude oil benchmark for energy, fuel, and industrial/transport activity
     "COPPER": "HG=F",    # Industrial and construction demand indicator
@@ -17,47 +17,31 @@ Tickers = {
 }
 
 START, END = "2007-01-01", "2026-01-01"
-fails = []
 
 for name, symbol in Tickers.items():
-    try:
-        df = yf.download(symbol, start=START, end=END, auto_adjust=True, progress=False)
+    df = yf.download(symbol, start=START, end=END, auto_adjust=True, progress=False)
 
-        if df.empty:
-            print(f"Warning: No data returned for {name} ({symbol})")
-            fails.append((name, symbol))
-            continue
+    # allows us to return the price name for each ticker from yfinance as our columns instead of a confusing Multi Index. We rename our index the data column
+    df.columns = df.columns.get_level_values(0)
+    df.index = pd.to_datetime(df.index)
+    df.index.name = "Date"
 
-        # Remove MultiIndex column headers if yfinance returns them
-        if isinstance(df.columns, pd.MultiIndex):
-            df.columns = df.columns.get_level_values(0)
+    out_file = Path("data/raw") / f"{name}_raw.csv"
+    df.to_csv(out_file, index=True)
 
-        df.index = pd.to_datetime(df.index).tz_localize(None)
-        df.index.name = "Date"
+    print(f"\n{name.upper()}({symbol})")
+    print("Rows:", len(df), "| Columns:", list(df.columns))
+    print("Dates:", df.index.min().date(), "to", df.index.max().date())
+    print("Missing values:", df.isna().sum())
+    print(df.head(5))
 
-        out_file = os.path.join("data", "raw", f"{name}_raw.csv")
-        df.to_csv(out_file, index=True)
+# i had to download the fsi index manually so data/raw and it cannot be deleted and repopulated like those that are above
+ofr_file = Path("data/raw") / "FSI_raw.csv"
+ofr = pd.read_csv(ofr_file)
+print("\nOFR FINANCIAL STRESS INDEX")
+print("Rows:", len(ofr), "| Columns:", list(ofr.columns))
+print("Dates:", ofr.iloc[:, 0].min(), "to", ofr.iloc[:, 0].max())
+print("Missing values:", ofr.isna().sum())
+print(ofr.head(5))
 
-        print(f"\n- {name.upper()} ({symbol})")
-        print("Rows:", len(df), "| Columns:", list(df.columns))
-        print("Dates:", df.index.min().date(), "to", df.index.max().date())
-        print("Missing values:\n", df.isna().sum())
-        print(df.head(5))
-
-    except Exception as e:
-        print(f"Error downloading {name} ({symbol}): {e}")
-        fails.append((name, symbol))
-
-ofr_file = os.path.join("data", "raw", "FSI_raw.csv")
-if os.path.exists(ofr_file):
-    ofr = pd.read_csv(ofr_file)
-    print("\nOFR FINANCIAL STRESS INDEX")
-    print("Rows:", len(ofr), "| Columns:", list(ofr.columns))
-    print("Dates:", ofr.iloc[:, 0].min(), "to", ofr.iloc[:, 0].max())
-    print("Missing values:\n", ofr.isna().sum())
-    print(ofr.head(5))
-else:
-    fails.append("FSI_raw.csv not found in data/raw/ (download from financialresearch.gov)")
-
-print("\nERRORS")
-print(fails if fails else "All files loaded")
+print("DATA DOWNLOADS COMPLETE. Raw files saved to data/raw/")
